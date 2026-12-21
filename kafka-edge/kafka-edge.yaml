@@ -1,0 +1,95 @@
+# Single-node Kafka broker (KRaft) that runs on the KubeEdge edge node (Raspberry Pi).
+# k6 and Flink produce/consume locally, so raw events never leave the Pi.
+# Only my-topic-filtered is copied to the cloud by kafka/mirrormaker2.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kafka-edge
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka-edge
+  namespace: kafka-edge
+spec:
+  replicas: 1                          # one broker per Pi (hostNetwork ports 9092/9093)
+  serviceName: kafka-edge
+  selector:
+    matchLabels: { app: kafka-edge }
+  template:
+    metadata:
+      labels: { app: kafka-edge }
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/edge
+                    operator: Exists
+      initContainers:
+        # the apache/kafka image runs as uid 1000; the hostPath directory is created by root
+        - name: fix-permissions
+          image: busybox:1.36
+          command: ["sh", "-c", "chown -R 1000:1000 /var/lib/kafka"]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/kafka }
+      containers:
+        - name: kafka
+          image: docker.io/apache/kafka:4.4.0
+          ports:
+            - { name: client, containerPort: 9092 }
+            - { name: controller, containerPort: 9093 }
+          env:
+            # IP that clients get back in metadata. The node IP must be reachable from the cloud
+            # (Tailscale route 192.168.0.0/16) so MirrorMaker 2 can read from this broker.
+            # Replace with a fixed IP if the node registered another address (e.g. a Tailscale 100.x IP).
+            - name: EDGE_ADVERTISED_HOST
+              valueFrom:
+                fieldRef: { fieldPath: status.hostIP }
+            - { name: CLUSTER_ID, value: "dab-edge-kraft-cluster-01" }
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://127.0.0.1:9093" }
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://$(EDGE_ADVERTISED_HOST):9092" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT" }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@127.0.0.1:9093" }
+            - { name: KAFKA_INTER_BROKER_LISTENER_NAME, value: "PLAINTEXT" }
+            - { name: KAFKA_LOG_DIRS, value: "/var/lib/kafka/data" }
+            - { name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "true" }
+            - { name: KAFKA_NUM_PARTITIONS, value: "2" }               # matches Flink parallelism
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_DEFAULT_REPLICATION_FACTOR, value: "1" }
+            # keeps events on the Pi while the link to the cloud is down; MirrorMaker 2 catches up later
+            - { name: KAFKA_LOG_RETENTION_HOURS, value: "24" }
+            - { name: KAFKA_LOG_RETENTION_BYTES, value: "2147483648" }  # 2 GiB per partition (SD card)
+            - { name: KAFKA_HEAP_OPTS, value: "-Xms512m -Xmx512m" }
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { memory: 1Gi }
+          readinessProbe:
+            tcpSocket: { port: 9092 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/kafka }
+      volumes:
+        - name: data
+          hostPath: { path: /var/lib/kafka-edge, type: DirectoryOrCreate }
+---
+# Lets pods on the edge that do not use hostNetwork (the k6 runner) reach the broker through EdgeMesh.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-edge
+  namespace: kafka-edge
+spec:
+  selector: { app: kafka-edge }
+  ports:
+    - { name: tcp-client, protocol: TCP, port: 9092, targetPort: 9092 }

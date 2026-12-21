@@ -5,7 +5,8 @@ import {
   SCHEMA_TYPE_JSON,
 } from "k6/x/kafka";
 
-const bootstrapServers = ["my-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092"];
+// KAFKA_BROKERS is set in load-test-cm.yaml; it points to the edge broker so raw events stay on the Pi
+const bootstrapServers = (__ENV.KAFKA_BROKERS || "kafka-edge.kafka-edge.svc.cluster.local:9092").split(",");
 const kafkaTopic = "my-topic";
 
 export const options = {
