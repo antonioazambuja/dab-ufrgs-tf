@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: busybox-edge
+spec:
+  selector:
+    matchLabels:
+      app: busybox-edge
+  template:
+    metadata:
+      labels:
+        app: busybox-edge
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/edge
+                operator: Exists
+      containers:
+      - image: busybox
+        command: ["sleep", "3600"]
+        imagePullPolicy: IfNotPresent
+        name: busybox

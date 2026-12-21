@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-cluster-kafka-0-edgemesh
+  namespace: kafka
+spec:
+  type: ClusterIP
+  selector:
+    strimzi.io/cluster: my-cluster
+    strimzi.io/controller-name: my-cluster-dual-role
+  ports:
+    - name: tcp-clients
+      protocol: TCP
+      port: 9092
+      targetPort: 9092

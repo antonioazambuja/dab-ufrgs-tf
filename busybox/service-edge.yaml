@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-test-svc
+spec:
+  selector:
+    app: busybox-edge
+  ports:
+    - name: tcp-0
+      protocol: TCP
+      port: 8080
+      targetPort: 8080

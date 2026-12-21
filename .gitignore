@@ -1,0 +1,4 @@
+# JAR compile
+target*
+# SSH PEM
+*.pem

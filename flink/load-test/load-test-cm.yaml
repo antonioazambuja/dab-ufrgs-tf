@@ -1,0 +1,34 @@
+apiVersion: k6.io/v1alpha1
+kind: TestRun
+metadata:
+  name: kafka-producer-load
+spec:
+  parallelism: 1
+  script:
+    configMap:
+      name: kafka-producer-script
+      file: load-test.js
+  initializer:
+    image: mostafamoradian/xk6-kafka:latest
+    env:
+      - name: K6_AUTO_EXTENSION_RESOLUTION
+        value: "false"
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/edge
+                  operator: DoesNotExist
+  runner:
+    env:
+      - name: K6_AUTO_EXTENSION_RESOLUTION
+        value: "false"
+    image: mostafamoradian/xk6-kafka:latest
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/edge
+                  operator: Exists

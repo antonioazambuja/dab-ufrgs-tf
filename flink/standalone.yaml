@@ -1,0 +1,107 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flink-config
+  namespace: flink
+data:
+  config.yaml: |
+    jobmanager:
+      rpc:
+        address: 127.0.0.1
+        port: 6123
+      bind-host: 0.0.0.0
+      memory:
+        process:
+          size: 800m
+    taskmanager:
+      bind-host: 0.0.0.0
+      host: 127.0.0.1
+      rpc:
+        port: 6122
+      numberOfTaskSlots: 2
+      memory:
+        process:
+          size: 1024m
+    blob:
+      server:
+        port: 6124
+    rest:
+      port: 8081
+      address: 0.0.0.0
+      bind-address: 0.0.0.0
+    parallelism:
+      default: 2
+    execution:
+      checkpointing:
+        interval: 30s
+        dir: file:///flink-data/checkpoints
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flink-jobmanager
+  namespace: flink
+spec:
+  replicas: 1
+  strategy: { type: Recreate }        # hostNetwork ports can't be shared during a rollout
+  selector: { matchLabels: { app: flink, component: jobmanager } }
+  template:
+    metadata: { labels: { app: flink, component: jobmanager } }
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/edge
+                    operator: Exists
+      containers:
+      - name: jobmanager
+        image: docker.io/ablackout3/kafka-filter-job:1.0.5
+        args: ["standalone-job", "--job-classname", "com.example.KafkaFilterJob"]
+        volumeMounts:
+        - { name: flink-config, mountPath: /opt/flink/conf/config.yaml, subPath: config.yaml }
+        - { name: flink-data, mountPath: /flink-data }
+      volumes:
+      - name: flink-config
+        configMap: { name: flink-config }
+      - name: flink-data
+        hostPath: { path: /var/lib/flink, type: DirectoryOrCreate }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flink-taskmanager
+  namespace: flink
+spec:
+  replicas: 1                         # one TM per Pi with hostNetwork (ports would clash)
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: flink, component: taskmanager } }
+  template:
+    metadata: { labels: { app: flink, component: taskmanager } }
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/edge
+                    operator: Exists
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      containers:
+      - name: taskmanager
+        image: docker.io/ablackout3/kafka-filter-job:1.0.5
+        args: ["taskmanager"]
+        volumeMounts:
+        - { name: flink-config, mountPath: /opt/flink/conf/config.yaml, subPath: config.yaml }
+        - { name: flink-data, mountPath: /flink-data }
+      volumes:
+      - name: flink-config
+        configMap: { name: flink-config }
+      - name: flink-data
+        hostPath: { path: /var/lib/flink, type: DirectoryOrCreate }
