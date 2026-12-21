@@ -127,6 +127,7 @@ start-lab:            ## Start TF DAB laboratory
 	$(MAKE) kube-edge-cloud-setup
 	$(MAKE) install-edge-mesh
 	$(MAKE) install-kafka
+	$(MAKE) install-kafka-edge
 	$(MAKE) install-flink
 
 install-kafka:
@@ -141,11 +142,19 @@ run-producer:
 	kubectl create configmap kafka-producer-script --from-file=flink/load-test/load-test.js
 	kubectl apply -f flink/load-test
 
+install-kafka-edge:            ## Kafka broker on the edge node + MirrorMaker 2 (filtered topic only) to the cloud
+	$(eval EDGE_NODE_IP := $(or $(EDGE_NODE_IP),$(shell kubectl get nodes -l node-role.kubernetes.io/edge -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')))
+	@if [ -z "$(EDGE_NODE_IP)" ]; then echo "No edge node found; join one first or pass EDGE_NODE_IP=<ip>"; exit 1; fi
+	echo "Edge broker IP: $(EDGE_NODE_IP)"
+	kubectl apply -f kafka-edge/kafka-edge.yaml
+	kubectl -n kafka-edge rollout status statefulset/kafka-edge --timeout=10m
+	sed "s/EDGE_NODE_IP/$(EDGE_NODE_IP)/" kafka-edge/mirrormaker2.yaml | kubectl apply -f -
+
 install-flink:
 	mvn clean package
 	jar tf target/kafka-filter-job-1.0-SNAPSHOT.jar | grep KafkaSource
-	docker buildx build --no-cache --platform linux/arm64 -t ablackout3/kafka-filter-job:1.0.5 .
-	docker push docker.io/ablackout3/kafka-filter-job:1.0.5
+	docker buildx build --no-cache --platform linux/arm64 -t ablackout3/kafka-filter-job:1.0.6 .
+	docker push docker.io/ablackout3/kafka-filter-job:1.0.6
 	kubectl apply -f flink/
 
 # start-lab-on-cluster:

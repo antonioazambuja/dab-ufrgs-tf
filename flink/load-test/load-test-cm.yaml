@@ -24,6 +24,8 @@ spec:
     env:
       - name: K6_AUTO_EXTENSION_RESOLUTION
         value: "false"
+      - name: KAFKA_BROKERS
+        value: "kafka-edge.kafka-edge.svc.cluster.local:9092"
     image: mostafamoradian/xk6-kafka:latest
     affinity:
       nodeAffinity:

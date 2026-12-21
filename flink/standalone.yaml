@@ -60,8 +60,13 @@ spec:
                     operator: Exists
       containers:
       - name: jobmanager
-        image: docker.io/ablackout3/kafka-filter-job:1.0.5
+        image: docker.io/ablackout3/kafka-filter-job:1.0.6
         args: ["standalone-job", "--job-classname", "com.example.KafkaFilterJob"]
+        env:
+        # the job's main() runs in the JobManager; the edge broker listens on the Pi (hostNetwork)
+        - { name: KAFKA_BOOTSTRAP_SERVERS, value: "127.0.0.1:9092" }
+        - { name: SOURCE_TOPIC, value: "my-topic" }
+        - { name: SINK_TOPIC, value: "my-topic-filtered" }
         volumeMounts:
         - { name: flink-config, mountPath: /opt/flink/conf/config.yaml, subPath: config.yaml }
         - { name: flink-data, mountPath: /flink-data }
@@ -95,7 +100,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: taskmanager
-        image: docker.io/ablackout3/kafka-filter-job:1.0.5
+        image: docker.io/ablackout3/kafka-filter-job:1.0.6
         args: ["taskmanager"]
         volumeMounts:
         - { name: flink-config, mountPath: /opt/flink/conf/config.yaml, subPath: config.yaml }
