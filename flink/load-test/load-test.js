@@ -9,8 +9,8 @@ const bootstrapServers = ["my-cluster-kafka-bootstrap.kafka.svc.cluster.local:90
 const kafkaTopic = "my-topic";
 
 export const options = {
-  vus: 5,
-  duration: "10m",
+  vus: 2,
+  duration: "2m",
 };
 
 const writer = new Writer({

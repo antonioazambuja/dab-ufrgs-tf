@@ -2,10 +2,6 @@ AWS_REGION = us-east-1
 AWS_ACCOUNT_ID = 743625559892
 EKS_CLUSTER_NAME = dab-tf
 CLUSTER_NAME = kops.antonioazambuja.dev
-EDGECORE_CONFIG         ?= /etc/kubeedge/config/edgecore.yaml
-EDGEMESH_CLUSTER_DNS    ?= 169.254.96.16
-EDGEMESH_CLUSTER_DOMAIN ?= cluster.local
-RESTART_EDGECORE        ?= true
 
 # KOPS Environment variables for management
 export KOPS_STATE_STORE=s3://kops-dab-tf
@@ -15,50 +11,13 @@ export AWS_PAGER=""
 help:                            ## Show help of target details
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##//'
 
-# awk program: sets metaServer.enable=true and rewrites clusterDNS/clusterDomain
-# under tailoredKubeletConfig, keeping the file's own indentation. ($$ = literal $ for make)
-define EDGECORE_AWK
-function ind(s) { match(s, /^ */); return RLENGTH }
-function emit(n,  p) { p = sprintf("%" n "s", ""); print p "clusterDNS:"; print p "- " dns; print p "clusterDomain: " domain; done = 1 }
-BEGIN { ms = -1; tk = -1; c = -1; skip = 0; done = 0 }
-{
-  i = ind($$0)
-  if ($$0 ~ /^[ \t]*(#.*)?$$/) { if (!skip) print; next }
-  if (skip) { if (i > c || (i == c && $$0 ~ /^ *- /)) next; skip = 0 }
-  if (ms >= 0 && i <= ms) ms = -1
-  if (tk >= 0 && i <= tk) { if (!done) emit(tk + 2); tk = -1 }
-  if (ms >= 0) {
-    if (msc < 0) msc = i
-    if (i == msc && $$0 ~ /^ *enable:/) sub(/enable:.*/, "enable: true")
-    print; next
-  }
-  if (tk >= 0) {
-    if (c < 0) { c = i; emit(c) }
-    if (i == c && $$0 ~ /^ *clusterDomain:/) next
-    if (i == c && $$0 ~ /^ *clusterDNS:/) { skip = 1; next }
-    print; next
-  }
-  if ($$0 ~ /^ *metaServer:[ \t]*$$/) { ms = i; msc = -1 }
-  if ($$0 ~ /^ *tailoredKubeletConfig:[ \t]*$$/) { tk = i; c = -1 }
-  print
-}
-END { if (tk >= 0 && !done) emit(tk + 2) }
-endef
-export EDGECORE_AWK
-
-.PHONY: kube-edge-edge-setup
-kube-edge-edge-setup:            ## Get infos for KubeEdge Edge Setup
-	$(eval KUBEEDGE_TOKEN := $(shell keadm gettoken --kube-config $(HOME)/.kube/config))
-	$(eval CLOUDCORE_IP := $(shell kubectl get po -n kubeedge -l kubeedge=cloudcore -o json | jq -r '.items[0].status.hostIP'))
-# 	enable dynamicController, dns, and metaServer
-
 kops-create-cluster:
 	kops create -f kops/$(NAME).yaml
 	kops update cluster $(NAME) --yes
 	kops validate cluster --wait 15m
 	kops rolling-update cluster $(NAME) --yes
+	$(MAKE) kops-export-kubeconfig
 	kubectl -n kube-system patch daemonset calico-node --type='json' -p='[{"op": "add", "path": "/spec/template/spec/affinity", "value": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchExpressions": [{"key": "node-role.kubernetes.io/edge", "operator": "DoesNotExist"}]}]}}}}]'
-	kubectl -n kube-system patch daemonset kube-proxy --type='json' -p='[{"op": "add", "path": "/spec/template/spec/affinity", "value": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchExpressions": [{"key": "node-role.kubernetes.io/edge", "operator": "DoesNotExist"}]}]}}}}]'
 	kubectl -n kube-system patch deploy coredns-autoscaler --type='json' -p='[{"op": "add", "path": "/spec/template/spec/affinity", "value": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchExpressions": [{"key": "node-role.kubernetes.io/edge", "operator": "DoesNotExist"}]}]}}}}]'
 
 kops-export-kubeconfig:
@@ -85,7 +44,6 @@ tailscale-vpc-attach:
 			--destination-cidr-block 192.168.0.0/16 \
 			--network-interface-id "$(TAILSCALE_AWS_ENI)" ; \
 	done
-	# allow 0.0.0.0/0 on kops sgs
 
 install-cluster-deps:            ## Install Cluster Dependencies
 	$(MAKE) aws-load-balancer-controller-install
@@ -98,7 +56,6 @@ kube-edge-cloud-setup:            ## KubeEdge Cloud Setup
 		--kubeedge-version=v1.23.1 \
 		--set cloudCore.modules.dynamicController.enable=true \
 		--kube-config=$(HOME)/.kube/config
-# 	Allow SGs kubeedge ports
 	sleep 10s
 	keadm gettoken --kube-config $(HOME)/.kube/config
 
@@ -121,11 +78,12 @@ install-edge-mesh:
 
 start-lab:            ## Start TF DAB laboratory
 	$(MAKE) kops-create-cluster
-	$(MAKE) kops-export-kubeconfig
+	echo "Sleeping for 10min. Provision the Tailscale EC2 instance now. Check README.md for details..."
+	sleep 10m
 	$(MAKE) tailscale-vpc-attach
-# 	$(MAKE) aws-load-balancer-controller-install
 	$(MAKE) kube-edge-cloud-setup
-	$(MAKE) install-edge-mesh
+	echo "Sleeping for 10min. Provision the edge node instance now. Check README.md for details..."
+	sleep 10m
 	$(MAKE) install-kafka
 	$(MAKE) install-flink
 
@@ -147,9 +105,6 @@ install-flink:
 	docker buildx build --no-cache --platform linux/arm64 -t ablackout3/kafka-filter-job:1.0.5 .
 	docker push docker.io/ablackout3/kafka-filter-job:1.0.5
 	kubectl apply -f flink/
-
-# start-lab-on-cluster:
-# 	$(MAKE) 
 
 # curl -fsSL https://tailscale.com/install.sh | sh
 # sudo systemctl enable --now tailscaled
